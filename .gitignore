@@ -1,2 +1,9 @@
 .env
 certbot/
+
+# Real backend secrets
+backend.env
+backend.env.bak
+
+# Live nginx site files (copied from nginx/sites on the server)
+nginx/conf.d/

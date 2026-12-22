@@ -640,15 +640,55 @@ systemctl is-active certbot.timer
 **Why:** a new database has no users, so nobody can log in. This makes the account that manages every lab, user, role, booking and report. The flag can't be set through the API on purpose.
 
 ```bash
-docker compose exec backend node dist/src/scripts/platform-admin.js create <mobile> <first> <last> '<password>' [email]
+docker compose exec backend node dist/src/scripts/platform-admin.js create <mobile> <first> <last> '<password>' <email>
 docker compose exec backend node dist/src/scripts/platform-admin.js list
 ```
 
-`<mobile>` is the 10-digit number you'll log in with. The password needs at least 8 characters; keep it in single quotes so characters like `@` or `!` reach the script unchanged. Use a strong one: this account can change everything.
+For example `create 98XXXXXXXX Manish Khulbe 'a-strong-password' admin@mediqlabs.in`.
+
+| Argument | What it is |
+|---|---|
+| `<mobile>` | 10-digit number, without `+91`. You log in with it |
+| `<first> <last>` | The account's name |
+| `<password>` | At least 8 characters. Keep it in single quotes so characters like `@` or `!` reach the script unchanged. Use a strong one: this account can change everything |
+| `<email>` | Optional, e.g. `admin@mediqlabs.in`. You can then log in with the email too, and password-reset mails go there once SMTP is set up (5.4). It doesn't need to be a real mailbox to log in |
 
 ✅ `Created Platform Super Admin: <First> <Last> (+91…). Log in with <mobile>.`, and `list` shows it.
 
-Running `create` again with the same mobile sets a new password (and signs that account out everywhere).
+Running `create` again with the same mobile sets a new password (and signs that account out everywhere), but **it does not change the email**.
+
+**Add or change the email of an existing account.** Replace the mobile and email in the first line:
+
+```bash
+MOBILE=98XXXXXXXX EMAIL=admin@mediqlabs.in
+docker compose exec -T -e MOBILE="$MOBILE" -e EMAIL="$EMAIL" backend node -e '
+const m = require("mongoose");
+(async () => {
+  await m.connect(process.env.DB_URI);
+  const users = m.connection.collection("users");
+  const { MOBILE, EMAIL } = process.env;
+  const email = EMAIL.trim().toLowerCase();
+  const other = await users.findOne({ email, phoneNumber: { $ne: MOBILE } });
+  if (other) throw new Error("That email already belongs to another account.");
+  const r = await users.updateOne({ phoneNumber: MOBILE, countryCode: "+91" }, { $set: { email } });
+  console.log(r.matchedCount ? "Email set to " + email : "No account with mobile " + MOBILE);
+  await m.disconnect();
+})().catch((e) => { console.error(e.message); process.exit(1); });'
+```
+
+✅ `Email set to admin@mediqlabs.in`. The password doesn't change, and nobody is signed out.
+❌ `No account with mobile …`: run `list` and check the number. ❌ `already belongs to another account`: use another email.
+
+**Check both logins work** ([Mac] or [Server]):
+
+```bash
+for id in <mobile> <email>; do
+  curl -s -o /dev/null -w "$id -> %{http_code}\n" -X POST https://api.mediqlabs.in/auth/login \
+    -H 'Content-Type: application/json' -d "{\"identity\":\"$id\",\"password\":\"<password>\"}"
+done
+```
+
+✅ `200` for both.
 
 Log in at `https://admin.mediqlabs.in`, then set up organisations, labs and tests from the admin site.
 
